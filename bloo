@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Advanced Tower Defense</title>
+<style>
+body { margin:0; background:#1e1e1e; color:white; font-family:Arial; text-align:center; }
+#ui { padding:10px; background:#111; display:flex; justify-content:space-around; align-items:center; }
+button { padding:8px; margin:5px; cursor:pointer; }
+canvas { background:#2d2d2d; display:block; margin:0 auto; }
+</style>
+</head>
+<body>
+
+<div id="ui">
+<div>💰 <span id="money">500</span></div>
+<div>❤️ <span id="lives">20</span></div>
+<div>🌊 Wave <span id="wave">1</span></div>
+<div>
+<button onclick="selectTower('basic')">Basic (100)</button>
+<button onclick="selectTower('sniper')">Sniper (200)</button>
+<button onclick="selectTower('splash')">Splash (250)</button>
+</div>
+</div>
+
+<canvas id="game" width="900" height="500"></canvas>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+let money = 500;
+let lives = 20;
+let wave = 1;
+let selectedTower = null;
+let enemies = [];
+let towers = [];
+let bullets = [];
+let gameOver = false;
+
+const path = [
+{x:0,y:250},{x:200,y:250},{x:200,y:100},
+{x:500,y:100},{x:500,y:400},{x:900,y:400}
+];
+
+class Enemy {
+constructor(hp,speed){
+this.hp = hp;
+this.maxHp = hp;
+this.speed = speed;
+this.pathIndex = 0;
+this.x = path[0].x;
+this.y = path[0].y;
+this.radius = 12;
+}
+
+update(){
+let target = path[this.pathIndex+1];
+if(!target) return;
+
+let dx = target.x - this.x;
+let dy = target.y - this.y;
+let dist = Math.sqrt(dx*dx+dy*dy);
+
+if(dist < this.speed){
+this.pathIndex++;
+if(this.pathIndex >= path.length-1){
+lives--;
+document.getElementById("lives").innerText = lives;
+this.hp = 0;
+}
+}else{
+this.x += dx/dist * this.speed;
+this.y += dy/dist * this.speed;
+}
+}
+
+draw(){
+ctx.fillStyle="red";
+ctx.beginPath();
+ctx.arc(this.x,this.y,this.radius,0,Math.PI*2);
+ctx.fill();
+ctx.fillStyle="green";
+ctx.fillRect(this.x-15,this.y-20,30*(this.hp/this.maxHp),4);
+}
+}
+
+class Tower {
+constructor(x,y,type){
+this.x=x; this.y=y; this.type=type;
+this.level=1;
+if(type==="basic"){
+this.range=120; this.fireRate=60; this.damage=10;
+}
+if(type==="sniper"){
+this.range=300; this.fireRate=120; this.damage=40;
+}
+if(type==="splash"){
+this.range=150; this.fireRate=90; this.damage=20; this.splash=50;
+}
+this.cooldown=0;
+}
+
+update(){
+if(this.cooldown>0) this.cooldown--;
+
+let target = enemies.find(e=>distance(this,e)<=this.range);
+if(target && this.cooldown<=0){
+bullets.push(new Bullet(this,target));
+this.cooldown=this.fireRate;
+}
+}
+
+draw(){
+ctx.fillStyle="cyan";
+ctx.beginPath();
+ctx.arc(this.x,this.y,15,0,Math.PI*2);
+ctx.fill();
+}
+
+upgrade(){
+if(money>=100){
+money-=100;
+this.level++;
+this.damage*=1.5;
+this.range+=20;
+document.getElementById("money").innerText=money;
+}
+}
+}
+
+class Bullet{
+constructor(tower,target){
+this.x=tower.x;
+this.y=tower.y;
+this.target=target;
+this.speed=5;
+this.damage=tower.damage;
+this.splash=tower.splash||0;
+}
+
+update(){
+if(!this.target || this.target.hp<=0) return;
+let dx=this.target.x-this.x;
+let dy=this.target.y-this.y;
+let dist=Math.sqrt(dx*dx+dy*dy);
+if(dist<5){
+if(this.splash){
+enemies.forEach(e=>{
+if(distance(this,e)<this.splash){
+e.hp-=this.damage;
+}
+});
+}else{
+this.target.hp-=this.damage;
+}
+this.target=null;
+}else{
+this.x+=dx/dist*this.speed;
+this.y+=dy/dist*this.speed;
+}
+}
+
+draw(){
+ctx.fillStyle="yellow";
+ctx.beginPath();
+ctx.arc(this.x,this.y,5,0,Math.PI*2);
+ctx.fill();
+}
+}
+
+function distance(a,b){
+return Math.sqrt((a.x-b.x)**2+(a.y-b.y)**2);
+}
+
+function spawnWave(){
+for(let i=0;i<5+wave*2;i++){
+setTimeout(()=>{
+enemies.push(new Enemy(50+wave*10,1+wave*0.1));
+}, i*500);
+}
+}
+
+canvas.addEventListener("click", e=>{
+if(!selectedTower || money<=0) return;
+let rect=canvas.getBoundingClientRect();
+let x=e.clientX-rect.left;
+let y=e.clientY-rect.top;
+
+let cost = selectedTower==="basic"?100:
+selectedTower==="sniper"?200:250;
+
+if(money>=cost){
+towers.push(new Tower(x,y,selectedTower));
+money-=cost;
+document.getElementById("money").innerText=money;
+}
+});
+
+canvas.addEventListener("contextmenu", e=>{
+e.preventDefault();
+let rect=canvas.getBoundingClientRect();
+let x=e.clientX-rect.left;
+let y=e.clientY-rect.top;
+towers.forEach(t=>{
+if(distance({x,y},t)<20){
+t.upgrade();
+}
+});
+});
+
+function selectTower(type){
+selectedTower=type;
+}
+
+function update(){
+if(gameOver) return;
+
+ctx.clearRect(0,0,canvas.width,canvas.height);
+
+drawPath();
+
+enemies.forEach(e=>e.update());
+towers.forEach(t=>t.update());
+bullets.forEach(b=>b.update());
+
+enemies = enemies.filter(e=>{
+if(e.hp<=0){
+money+=20;
+document.getElementById("money").innerText=money;
+return false;
+}
+return true;
+});
+
+bullets = bullets.filter(b=>b.target);
+
+enemies.forEach(e=>e.draw());
+towers.forEach(t=>t.draw());
+bullets.forEach(b=>b.draw());
+
+if(enemies.length===0){
+wave++;
+document.getElementById("wave").innerText=wave;
+spawnWave();
+}
+
+if(lives<=0){
+gameOver=true;
+ctx.fillStyle="white";
+ctx.font="50px Arial";
+ctx.fillText("GAME OVER",300,250);
+}
+
+requestAnimationFrame(update);
+}
+
+function drawPath(){
+ctx.strokeStyle="brown";
+ctx.lineWidth=30;
+ctx.beginPath();
+ctx.moveTo(path[0].x,path[0].y);
+for(let p of path){
+ctx.lineTo(p.x,p.y);
+}
+ctx.stroke();
+}
+
+spawnWave();
+update();
+</script>
+</body>
+</html>
